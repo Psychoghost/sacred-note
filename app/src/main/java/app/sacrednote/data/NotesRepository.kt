@@ -1,0 +1,91 @@
+package app.sacrednote.data
+
+import android.content.Context
+import android.content.ContentValues
+import androidx.sqlite.db.SupportSQLiteQueryBuilder
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * All DB access. Raw SQL for now (tiny schema, zero codegen);
+ * can graduate to Room later without touching the UI.
+ */
+class NotesRepository(
+    context: Context,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+) {
+
+    private val database by lazy { NotesDatabase(context.applicationContext) }
+
+    suspend fun all(): List<Note> = withContext(io) {
+        val query = SupportSQLiteQueryBuilder.builder("notes")
+            .orderBy("is_pinned DESC, updated_at DESC")
+            .create()
+        database.readableDatabase.query(query).use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    add(c.toNote())
+                }
+            }
+        }
+    }
+
+    suspend fun get(id: Long): Note? = withContext(io) {
+        val query = SupportSQLiteQueryBuilder.builder("notes")
+            .selection("id = ?", arrayOf(id))
+            .create()
+        database.readableDatabase.query(query).use { c ->
+            if (c.moveToNext()) c.toNote() else null
+        }
+    }
+
+    /** Insert or update. Returns the note id. */
+    suspend fun save(note: Note): Long = withContext(io) {
+        val now = System.currentTimeMillis()
+        val values = ContentValues().apply {
+            put("title", note.title)
+            put("content", note.content)
+            put("is_pinned", if (note.isPinned) 1 else 0)
+            put("color", note.color)
+            put("created_at", note.createdAt)
+            put("updated_at", now)
+        }
+        val db = database.writableDatabase
+        if (note.id == 0L) {
+            db.insert("notes", CONFLICT_NONE, values)
+        } else {
+            db.update("notes", CONFLICT_NONE, values, "id = ?", arrayOf(note.id))
+            note.id
+        }
+    }
+
+    suspend fun delete(id: Long) = withContext(io) {
+        database.writableDatabase.delete("notes", "id = ?", arrayOf(id))
+    }
+
+    suspend fun setPinned(note: Note, pinned: Boolean) = withContext(io) {
+        val values = ContentValues().apply {
+            put("is_pinned", if (pinned) 1 else 0)
+            put("updated_at", System.currentTimeMillis())
+        }
+        database.writableDatabase.update(
+            "notes", CONFLICT_NONE, values, "id = ?", arrayOf(note.id)
+        )
+    }
+
+    private fun android.database.Cursor.toNote() = Note(
+        id = getLong(getColumnIndexOrThrow("id")),
+        title = getString(getColumnIndexOrThrow("title")) ?: "",
+        content = getString(getColumnIndexOrThrow("content")) ?: "",
+        isPinned = getInt(getColumnIndexOrThrow("is_pinned")) == 1,
+        color = getString(getColumnIndexOrThrow("color")) ?: "",
+        createdAt = getLong(getColumnIndexOrThrow("created_at")),
+        updatedAt = getLong(getColumnIndexOrThrow("updated_at")),
+    )
+
+    private companion object {
+        /** SQLITE_ALGORITHM_NONE — no conflict resolution needed. */
+        const val CONFLICT_NONE = 0
+    }
+}
