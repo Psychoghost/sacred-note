@@ -1,0 +1,234 @@
+package app.sacrednote.ui
+
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
+import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+
+/**
+ * Unified settings, reached from the ⋮ menu:
+ * - App lock: password (set/change/remove) + biometric toggle
+ * - Import notes / Export notes
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    viewModel: NotesViewModel,
+    snackbar: SnackbarHostState,
+    onBack: () -> Unit,
+    onImport: () -> Unit,
+    onExport: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val config by viewModel.lockConfig.collectAsState()
+    var passwordDialog by remember { mutableStateOf(false) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Settings") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            SectionHeader("App lock")
+            ListItem(
+                headlineContent = { Text("Password") },
+                supportingContent = {
+                    Text(
+                        if (config.hasPassword) "Set — tap to change"
+                        else "Not set — lock the app with a password"
+                    )
+                },
+                leadingContent = { Icon(Icons.Filled.Lock, null) },
+                modifier = Modifier.clickable { passwordDialog = true },
+            )
+            ListItem(
+                headlineContent = { Text("Use biometrics") },
+                supportingContent = {
+                    Text(
+                        if (config.biometricEnabled) "Fingerprint or device credential unlocks the app"
+                        else "Unlock with fingerprint (falls back to device PIN)"
+                    )
+                },
+                leadingContent = { Icon(Icons.Filled.Fingerprint, null) },
+                trailingContent = {
+                    Switch(
+                        checked = config.biometricEnabled,
+                        onCheckedChange = { checked ->
+                            scope.launch {
+                                if (checked) {
+                                    val allowed = BIOMETRIC_WEAK or DEVICE_CREDENTIAL
+                                    val status = BiometricManager.from(context).canAuthenticate(allowed)
+                                    if (status == BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED) {
+                                        snackbar.showSnackbar(
+                                            "No fingerprint or screen lock is set up on this device yet"
+                                        )
+                                        return@launch
+                                    }
+                                }
+                                viewModel.setBiometricEnabled(checked)
+                                snackbar.showSnackbar(
+                                    if (checked) "Biometric unlock on" else "Biometric unlock off"
+                                )
+                            }
+                        },
+                    )
+                },
+                modifier = Modifier.clickable { /* headline tap does nothing; switch is the control */ },
+            )
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+            SectionHeader("Notes")
+            ListItem(
+                headlineContent = { Text("Import notes") },
+                supportingContent = { Text("Keep Takeout, txt, md, or Sacred Note JSON") },
+                leadingContent = { Icon(Icons.Filled.ContentPaste, null) },
+                modifier = Modifier.clickable(onClick = onImport),
+            )
+            ListItem(
+                headlineContent = { Text("Export notes") },
+                supportingContent = { Text("Save all notes as a JSON backup") },
+                leadingContent = { Icon(Icons.Filled.Share, null) },
+                modifier = Modifier.clickable(onClick = onExport),
+            )
+        }
+    }
+
+    if (passwordDialog) {
+        PasswordDialog(
+            hasPassword = config.hasPassword,
+            onDismiss = { passwordDialog = false },
+            onSet = { pw ->
+                scope.launch {
+                    viewModel.setPassword(pw)
+                    passwordDialog = false
+                    snackbar.showSnackbar("Password set")
+                }
+            },
+            onRemove = {
+                scope.launch {
+                    viewModel.removePassword()
+                    passwordDialog = false
+                    snackbar.showSnackbar("Password removed")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String) {
+    Text(
+        title,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+    )
+}
+
+@Composable
+private fun PasswordDialog(
+    hasPassword: Boolean,
+    onDismiss: () -> Unit,
+    onSet: (String) -> Unit,
+    onRemove: () -> Unit,
+) {
+    var password by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (hasPassword) "Change password" else "Set password") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it; error = null },
+                    label = { Text(if (hasPassword) "New password" else "Password") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = confirm,
+                    onValueChange = { confirm = it; error = null },
+                    label = { Text("Confirm password") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    isError = error != null,
+                    supportingText = error?.let { { Text(it) } },
+                )
+                if (hasPassword) {
+                    TextButton(onClick = onRemove) {
+                        Text("Remove password", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                when {
+                    password.length < 4 -> error = "At least 4 characters"
+                    password != confirm -> error = "Passwords don't match"
+                    else -> onSet(password)
+                }
+            }) { Text(if (hasPassword) "Change" else "Set") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}

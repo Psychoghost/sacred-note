@@ -49,6 +49,14 @@ class NotesDatabase(context: Context) {
                                 """.trimIndent()
                             )
                             db.execSQL("CREATE INDEX idx_notes_updated ON notes(updated_at DESC)")
+                            db.execSQL(
+                                """
+                                CREATE TABLE settings (
+                                    key   TEXT PRIMARY KEY,
+                                    value TEXT NOT NULL
+                                )
+                                """.trimIndent()
+                            )
                         }
 
                         override fun onUpgrade(
@@ -56,7 +64,17 @@ class NotesDatabase(context: Context) {
                             oldVersion: Int,
                             newVersion: Int,
                         ) {
-                            // M2+: migrations live here. Keep old versions readable.
+                            // v2: settings table (app lock: password hash, biometric flag).
+                            if (oldVersion < 2) {
+                                db.execSQL(
+                                    """
+                                    CREATE TABLE settings (
+                                        key   TEXT PRIMARY KEY,
+                                        value TEXT NOT NULL
+                                    )
+                                    """.trimIndent()
+                                )
+                            }
                         }
                     },
                     false, // useNoBackupDirectory
@@ -76,6 +94,6 @@ class NotesDatabase(context: Context) {
 
     companion object {
         private const val DB_NAME = "notes.db"
-        private const val SCHEMA_VERSION = 1
+        private const val SCHEMA_VERSION = 2
     }
 }

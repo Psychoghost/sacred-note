@@ -60,6 +60,56 @@ class NotesRepository(
         }
     }
 
+    /** Every note, unfiltered — used for export. */
+    suspend fun allNotes(): List<Note> = all()
+
+    /** Bulk insert (import). Returns how many were inserted. */
+    suspend fun importNotes(notes: List<Note>): Int = withContext(io) {
+        if (notes.isEmpty()) return@withContext 0
+        var inserted = 0
+        database.writableDatabase.beginTransaction()
+        try {
+            val db = database.writableDatabase
+            for (note in notes) {
+                val values = ContentValues().apply {
+                    put("title", note.title)
+                    put("content", note.content)
+                    put("is_pinned", if (note.isPinned) 1 else 0)
+                    put("color", note.color)
+                    put("created_at", note.createdAt)
+                    put("updated_at", if (note.updatedAt > 0) note.updatedAt else System.currentTimeMillis())
+                }
+                if (db.insert("notes", CONFLICT_NONE, values) != -1L) inserted++
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            database.writableDatabase.endTransaction()
+        }
+        inserted
+    }
+
+    // ------------------------------------------------------------- settings
+
+    suspend fun getSetting(key: String): String? = withContext(io) {
+        val query = SupportSQLiteQueryBuilder.builder("settings")
+            .selection("key = ?", arrayOf(key))
+            .create()
+        database.readableDatabase.query(query).use { c ->
+            if (c.moveToNext()) c.getString(c.getColumnIndexOrThrow("value")) else null
+        }
+    }
+
+    suspend fun putSetting(key: String, value: String) = withContext(io) {
+        database.writableDatabase.execSQL(
+            "INSERT OR REPLACE INTO settings(key, value) VALUES (?, ?)",
+            arrayOf(key, value),
+        )
+    }
+
+    suspend fun deleteSetting(key: String) = withContext(io) {
+        database.writableDatabase.delete("settings", "key = ?", arrayOf(key))
+    }
+
     suspend fun delete(id: Long) = withContext(io) {
         database.writableDatabase.delete("notes", "id = ?", arrayOf(id))
     }
@@ -87,5 +137,8 @@ class NotesRepository(
     private companion object {
         /** SQLITE_ALGORITHM_NONE — no conflict resolution needed. */
         const val CONFLICT_NONE = 0
+
+        /** SQLITE_CONFLICT_REPLACE — upsert for settings rows. */
+        const val CONFLICT_REPLACE = 5
     }
 }
