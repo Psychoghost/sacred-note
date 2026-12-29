@@ -18,6 +18,13 @@ class NotesDatabase(context: Context) {
 
     private val appContext = context.applicationContext
 
+    init {
+        // SupportOpenHelperFactory does not load the native library itself on
+        // 4.6.x — without this, SQLiteConnection.nativeOpen throws
+        // UnsatisfiedLinkError on first database open.
+        System.loadLibrary("sqlcipher")
+    }
+
     private val openHelper: SupportSQLiteOpenHelper =
         SupportOpenHelperFactory(KeyManager.databaseKey(appContext))
             .create(

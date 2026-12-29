@@ -65,11 +65,25 @@ object KeyManager {
         return generator.generateKey()
     }
 
+    /**
+     * GCM + Keystore master key, with the IV handling keystore2 actually likes:
+     *
+     * - **Encrypt without IV params** — the Keystore generates the IV itself and
+     *   we read it back via [Cipher.iv]. Passing an explicit GCMParameterSpec in
+     *   ENCRYPT_MODE throws `InvalidAlgorithmParameterException: Caller-provided
+     *   IV not permitted` on keystore2 devices (confirmed on Samsung A024 /
+     *   Android 14, where AndroidKeyStoreBCWorkaround is the default provider).
+     * - **Decrypt with the stored IV** — the decrypt path accepts it fine.
+     *
+     * Software providers (AndroidOpenSSL, BC) can't help here: they need
+     * `key.getEncoded()`, but keystore2 secret keys are non-exportable handles
+     * (`encoded == null`), so they NPE/reject instead.
+     */
     private fun seal(plaintext: ByteArray, key: SecretKey): ByteArray {
-        val iv = ByteArray(IV_SIZE).also { SecureRandom().nextBytes(it) }
         val cipher = Cipher.getInstance(TRANSFORMATION).apply {
-            init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+            init(Cipher.ENCRYPT_MODE, key)
         }
+        val iv = cipher.iv
         return iv + cipher.doFinal(plaintext)
     }
 
@@ -81,4 +95,5 @@ object KeyManager {
         }
         return cipher.doFinal(blob, IV_SIZE, blob.size - IV_SIZE)
     }
+
 }
