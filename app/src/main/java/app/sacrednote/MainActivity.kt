@@ -81,9 +81,16 @@ class MainActivity : FragmentActivity() {
                     locked -> LockScreen(
                         passwordSet = lockConfig.hasPassword,
                         biometricEnabled = lockConfig.biometricEnabled,
+                        recoveryAvailable = lockConfig.hasRecovery,
                         onBiometricUnlock = { promptUnlock() },
                         onSubmitPassword = { pw ->
                             val ok = vm.verifyPassword(pw)
+                            if (ok) locked = false
+                            ok
+                        },
+                        onVerifyRecoveryCode = { code -> vm.verifyRecoveryCode(code) },
+                        onCompleteRecovery = { code, pw ->
+                            val ok = vm.completeRecovery(code, pw)
                             if (ok) locked = false
                             ok
                         },

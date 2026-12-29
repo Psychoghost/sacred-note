@@ -11,11 +11,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
@@ -39,10 +41,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalClipboardManager
 import kotlinx.coroutines.launch
 
 /**
@@ -63,6 +71,7 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val config by viewModel.lockConfig.collectAsState()
     var passwordDialog by remember { mutableStateOf(false) }
+    var recoveryCode by remember { mutableStateOf<String?>(null) }
 
     Scaffold(
         topBar = {
@@ -129,6 +138,21 @@ fun SettingsScreen(
                 modifier = Modifier.clickable { /* headline tap does nothing; switch is the control */ },
             )
 
+            ListItem(
+                headlineContent = { Text("Recovery code") },
+                supportingContent = {
+                    Text(
+                        if (config.hasRecovery)
+                            "Set — tap to view or regenerate"
+                        else "Not set — generate one to recover a forgotten password"
+                    )
+                },
+                leadingContent = { Icon(Icons.Filled.Key, null) },
+                modifier = Modifier.clickable {
+                    scope.launch { recoveryCode = viewModel.ensureRecoveryCode() }
+                },
+            )
+
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
             SectionHeader("Notes")
@@ -145,6 +169,19 @@ fun SettingsScreen(
                 modifier = Modifier.clickable(onClick = onExport),
             )
         }
+    }
+
+    recoveryCode?.let { code ->
+        RecoveryCodeDialog(
+            code = code,
+            onDismiss = { recoveryCode = null },
+            onRegenerate = {
+                scope.launch {
+                    recoveryCode = viewModel.regenerateRecoveryCode()
+                    snackbar.showSnackbar("New recovery code — old one no longer works")
+                }
+            },
+        )
     }
 
     if (passwordDialog) {
@@ -167,6 +204,69 @@ fun SettingsScreen(
             },
         )
     }
+}
+
+@Composable
+private fun RecoveryCodeDialog(
+    code: String,
+    onDismiss: () -> Unit,
+    onRegenerate: () -> Unit,
+) {
+    val clipboard = LocalClipboardManager.current
+    var confirmRegenerate by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Recovery code") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    "Write this down and keep it somewhere safe. " +
+                        "It's the only way back in if you forget your password — " +
+                        "it's never stored in plain text, and regenerating " +
+                        "invalidates the old code.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                SelectionContainer {
+                    Text(
+                        code,
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            letterSpacing = 2.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                }
+                TextButton(
+                    onClick = { clipboard.setText(AnnotatedString(code)) },
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                ) {
+                    Text("Copy")
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    if (confirmRegenerate) onRegenerate()
+                    else confirmRegenerate = true
+                },
+            ) {
+                Text(
+                    if (confirmRegenerate) "Yes, replace it" else "Regenerate",
+                    color = if (confirmRegenerate) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.primary,
+                    style = if (confirmRegenerate)
+                        MaterialTheme.typography.labelLarge.copy(textDecoration = TextDecoration.Underline)
+                    else MaterialTheme.typography.labelLarge,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Done") }
+        },
+    )
 }
 
 @Composable

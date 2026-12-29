@@ -20,6 +20,10 @@ import javax.crypto.spec.GCMParameterSpec
  * 2. DB KEY — 32 random bytes that unlock SQLCipher. Generated once, then
  *    stored wrapped (encrypted) by the master key in app-private storage.
  *
+ * The recovery code ([RecoveryCode]) is sealed here too: app-private file,
+ * unsealed by the same master key, so Settings can re-show it while the app
+ * is unlocked and it never exists in plaintext on disk.
+ *
  * Result: the DB key can only be unwrapped on this device, by this app,
  * and only after the Keystore hands out the master key.
  */
@@ -28,6 +32,7 @@ object KeyManager {
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
     private const val MASTER_KEY_ALIAS = "app.sacrednote.master"
     private const val KEY_FILE = "db.key.enc"
+    private const val RECOVERY_FILE = "recovery.code.enc"
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
     private const val GCM_TAG_BITS = 128
     private const val IV_SIZE = 12
@@ -44,6 +49,29 @@ object KeyManager {
             if (!tmp.renameTo(file)) tmp.delete() // atomic-ish swap
             key
         }
+    }
+
+    // ------------------------------------------------------- recovery code
+
+    /** Seals the recovery code with the master key (app-private storage). */
+    fun sealRecoveryCode(context: Context, code: String) {
+        val file = File(context.filesDir, RECOVERY_FILE)
+        val tmp = File(file.path + ".tmp")
+        tmp.writeBytes(seal(code.toByteArray(Charsets.UTF_8), masterKey()))
+        if (!tmp.renameTo(file)) tmp.delete()
+    }
+
+    /** The sealed recovery code, or null when none has been generated. */
+    fun readRecoveryCode(context: Context): String? {
+        val file = File(context.filesDir, RECOVERY_FILE)
+        if (!file.exists()) return null
+        return runCatching {
+            String(unseal(file.readBytes(), masterKey()), Charsets.UTF_8)
+        }.getOrNull()
+    }
+
+    fun deleteRecoveryCode(context: Context) {
+        File(context.filesDir, RECOVERY_FILE).delete()
     }
 
     private fun masterKey(): SecretKey {

@@ -34,20 +34,32 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
 /**
- * Full-screen lock. Three configurations:
+ * Full-screen lock. Configurations:
  * - password only      → password field
  * - biometric only     → "Unlock" button (MainActivity also auto-prompts)
  * - both               → password field + "Use fingerprint" button
+ *
+ * With a recovery code configured, "Forgot password?" opens recovery mode:
+ * enter the code (verified against the stored check blob), then choose a
+ * fresh password. No plaintext code is ever stored — only a code-derived
+ * wrapped copy of the DB key.
  */
 @Composable
 fun LockScreen(
     passwordSet: Boolean,
     biometricEnabled: Boolean,
+    recoveryAvailable: Boolean = false,
     onBiometricUnlock: () -> Unit,
     onSubmitPassword: suspend (String) -> Boolean,
+    onVerifyRecoveryCode: suspend (String) -> Boolean = { false },
+    onCompleteRecovery: suspend (code: String, newPassword: String) -> Boolean = { _, _ -> false },
 ) {
     val scope = rememberCoroutineScope()
+    var mode by remember { mutableStateOf(LockMode.PASSWORD) }
     var password by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf("") }
+    var codeInput by remember { mutableStateOf("") }
+    var acceptedCode by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
     Surface(modifier = Modifier.fillMaxSize()) {
@@ -68,64 +80,197 @@ fun LockScreen(
                 modifier = Modifier.padding(top = 16.dp),
             )
             Text(
-                "Your notes are locked.",
+                when (mode) {
+                    LockMode.PASSWORD -> "Your notes are locked."
+                    LockMode.RECOVERY_CODE ->
+                        "Enter your recovery code\nto reset the password."
+                    LockMode.RECOVERY_NEW_PASSWORD ->
+                        "Recovery code accepted.\nChoose a new password."
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 8.dp),
             )
 
-            if (passwordSet) {
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it; error = null },
-                    label = { Text("Password") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Password,
-                        imeAction = ImeAction.Go,
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onGo = {
-                            scope.launch {
-                                val ok = onSubmitPassword(password)
-                                password = ""
-                                if (!ok) error = "Wrong password"
-                            }
-                        },
-                    ),
-                    singleLine = true,
-                    isError = error != null,
-                    supportingText = error?.let { { Text(it) } },
-                    modifier = Modifier.fillMaxWidth().padding(top = 32.dp),
-                )
-                Button(
-                    onClick = {
-                        scope.launch {
-                            val ok = onSubmitPassword(password)
-                            password = ""
-                            if (!ok) error = "Wrong password"
+            when (mode) {
+                LockMode.PASSWORD -> {
+                    if (passwordSet) {
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = { password = it; error = null },
+                            label = { Text("Password") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                imeAction = ImeAction.Go,
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onGo = {
+                                    scope.launch {
+                                        val ok = onSubmitPassword(password)
+                                        password = ""
+                                        if (!ok) error = "Wrong password"
+                                    }
+                                },
+                            ),
+                            singleLine = true,
+                            isError = error != null,
+                            supportingText = error?.let { { Text(it) } },
+                            modifier = Modifier.fillMaxWidth().padding(top = 32.dp),
+                        )
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    val ok = onSubmitPassword(password)
+                                    password = ""
+                                    if (!ok) error = "Wrong password"
+                                }
+                            },
+                            modifier = Modifier.padding(top = 16.dp),
+                        ) {
+                            Text("Unlock")
                         }
-                    },
-                    modifier = Modifier.padding(top = 16.dp),
-                ) {
-                    Text("Unlock")
-                }
-                if (biometricEnabled) {
-                    TextButton(onClick = onBiometricUnlock) {
-                        Icon(Icons.Filled.Fingerprint, null)
-                        Text("  Use fingerprint", modifier = Modifier.padding(start = 8.dp))
+                        if (biometricEnabled) {
+                            TextButton(onClick = onBiometricUnlock) {
+                                Icon(Icons.Filled.Fingerprint, null)
+                                Text("  Use fingerprint", modifier = Modifier.padding(start = 8.dp))
+                            }
+                        }
+                        if (recoveryAvailable) {
+                            TextButton(
+                                onClick = {
+                                    mode = LockMode.RECOVERY_CODE
+                                    password = ""
+                                    error = null
+                                },
+                            ) {
+                                Text("Forgot password?")
+                            }
+                        }
+                    } else if (biometricEnabled) {
+                        Button(
+                            onClick = onBiometricUnlock,
+                            modifier = Modifier.padding(top = 32.dp),
+                        ) {
+                            Icon(Icons.Filled.Fingerprint, null)
+                            Text("  Unlock", modifier = Modifier.padding(start = 8.dp))
+                        }
                     }
                 }
-            } else if (biometricEnabled) {
-                Button(
-                    onClick = onBiometricUnlock,
-                    modifier = Modifier.padding(top = 32.dp),
-                ) {
-                    Icon(Icons.Filled.Fingerprint, null)
-                    Text("  Unlock", modifier = Modifier.padding(start = 8.dp))
+
+                LockMode.RECOVERY_CODE -> {
+                    OutlinedTextField(
+                        value = codeInput,
+                        onValueChange = { codeInput = it.uppercase(); error = null },
+                        label = { Text("Recovery code") },
+                        placeholder = { Text("XXXX-XXXX-XXXX-…") },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Text,
+                            imeAction = ImeAction.Go,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onGo = {
+                                scope.launch {
+                                    if (onVerifyRecoveryCode(codeInput)) {
+                                        acceptedCode = codeInput
+                                        codeInput = ""
+                                        mode = LockMode.RECOVERY_NEW_PASSWORD
+                                    } else {
+                                        error = "Wrong recovery code"
+                                    }
+                                }
+                            },
+                        ),
+                        singleLine = true,
+                        isError = error != null,
+                        supportingText = error?.let { { Text(it) } },
+                        modifier = Modifier.fillMaxWidth().padding(top = 32.dp),
+                    )
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                if (onVerifyRecoveryCode(codeInput)) {
+                                    acceptedCode = codeInput
+                                    codeInput = ""
+                                    mode = LockMode.RECOVERY_NEW_PASSWORD
+                                } else {
+                                    error = "Wrong recovery code"
+                                }
+                            }
+                        },
+                        modifier = Modifier.padding(top = 16.dp),
+                    ) {
+                        Text("Continue")
+                    }
+                    TextButton(
+                        onClick = {
+                            mode = LockMode.PASSWORD
+                            codeInput = ""
+                            error = null
+                        },
+                    ) {
+                        Text("Back")
+                    }
+                }
+
+                LockMode.RECOVERY_NEW_PASSWORD -> {
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it; error = null },
+                        label = { Text("New password") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().padding(top = 32.dp),
+                    )
+                    OutlinedTextField(
+                        value = confirm,
+                        onValueChange = { confirm = it; error = null },
+                        label = { Text("Confirm password") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        singleLine = true,
+                        isError = error != null,
+                        supportingText = error?.let { { Text(it) } },
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    )
+                    Button(
+                        onClick = {
+                            when {
+                                password.length < 4 -> error = "At least 4 characters"
+                                password != confirm -> error = "Passwords don't match"
+                                else -> scope.launch {
+                                    // On success MainActivity flips `locked` and this
+                                    // screen leaves the composition.
+                                    val ok = onCompleteRecovery(acceptedCode, password)
+                                    password = ""
+                                    confirm = ""
+                                    if (!ok) {
+                                        error = "Recovery failed — try again"
+                                        mode = LockMode.RECOVERY_CODE
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier.padding(top = 16.dp),
+                    ) {
+                        Text("Set password & unlock")
+                    }
+                    TextButton(
+                        onClick = {
+                            mode = LockMode.RECOVERY_CODE
+                            password = ""
+                            confirm = ""
+                            error = null
+                        },
+                    ) {
+                        Text("Back")
+                    }
                 }
             }
         }
     }
 }
+
+private enum class LockMode { PASSWORD, RECOVERY_CODE, RECOVERY_NEW_PASSWORD }
