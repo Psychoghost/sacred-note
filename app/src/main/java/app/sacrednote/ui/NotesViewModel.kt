@@ -33,6 +33,21 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     private val _loading = MutableStateFlow(true)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
 
+    /** Import/export in flight (shared with the activity-level launchers). */
+    private val _busy = MutableStateFlow(false)
+    val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    fun setBusy(value: Boolean) { _busy.value = value }
+
+    /** One-shot result message for the snackbar. Lives here (not in the
+     *  composable) because the import can finish while the lock screen is
+     *  showing and NotesApp isn't composed yet. */
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
+
+    fun postMessage(text: String) { _message.value = text }
+    fun consumeMessage() { _message.value = null }
+
     private val _lockConfig = MutableStateFlow(LockConfig(false, false))
     val lockConfig: StateFlow<LockConfig> = _lockConfig.asStateFlow()
 

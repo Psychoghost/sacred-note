@@ -4,8 +4,10 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
@@ -28,10 +30,18 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.sacrednote.data.NotesTransfer
 import app.sacrednote.ui.LockScreen
 import app.sacrednote.ui.NotesApp
 import app.sacrednote.ui.NotesViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : FragmentActivity() {
 
@@ -77,6 +87,60 @@ class MainActivity : FragmentActivity() {
                     pendingDecision = false
                     decideLock()
                 }
+
+                // Import/export launchers live HERE, not inside NotesApp:
+                // opening the document picker backgrounds the app, the
+                // process observer locks it, and NotesApp leaves composition
+                // — which would drop its ActivityResultRegistry entries and
+                // lose the picked URIs. Registered above the lock branch so
+                // the result always lands, even while the lock screen shows.
+                val importLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.OpenMultipleDocuments()
+                ) { uris ->
+                    if (uris.isNotEmpty() && !vm.busy.value) {
+                        vm.setBusy(true)
+                        lifecycleScope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                NotesTransfer.import(this@MainActivity, uris)
+                            }
+                            val inserted = vm.importNotes(result.notes)
+                            vm.setBusy(false)
+                            vm.postMessage(
+                                buildString {
+                                    append("Imported $inserted note")
+                                    if (inserted != 1) append("s")
+                                    if (result.errors.isNotEmpty()) {
+                                        append(" · ${result.errors.size} skipped")
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+                val exportLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.CreateDocument("application/json")
+                ) { uri ->
+                    if (uri != null && !vm.busy.value) {
+                        vm.setBusy(true)
+                        lifecycleScope.launch {
+                            val all = withContext(Dispatchers.IO) { vm.exportAll() }
+                            val json = NotesTransfer.exportJson(all)
+                            val ok = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    contentResolver.openOutputStream(uri)?.use {
+                                        it.write(json.toByteArray(Charsets.UTF_8))
+                                    } ?: error("no stream")
+                                }.isSuccess
+                            }
+                            vm.setBusy(false)
+                            vm.postMessage(
+                                if (ok) "Exported ${all.size} note${if (all.size == 1) "" else "s"}"
+                                else "Export failed"
+                            )
+                        }
+                    }
+                }
+
                 when {
                     locked -> LockScreen(
                         passwordSet = lockConfig.hasPassword,
@@ -95,7 +159,14 @@ class MainActivity : FragmentActivity() {
                             ok
                         },
                     )
-                    else -> NotesApp(viewModel = vm)
+                    else -> NotesApp(
+                        viewModel = vm,
+                        onImport = { importLauncher.launch(arrayOf("*/*")) },
+                        onExport = {
+                            val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+                            exportLauncher.launch("sacred-note-$stamp.json")
+                        },
+                    )
                 }
             }
         }
