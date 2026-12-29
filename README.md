@@ -100,6 +100,6 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 <div align="center">
 
-*Built by Raphy & Rodney ⚡ on a Samsung A024 and a lot of adb.*
+*Built by Raphy & Rodney ⚡ on a Nothing Phone 3 and a lot of adb.*
 
 </div>
