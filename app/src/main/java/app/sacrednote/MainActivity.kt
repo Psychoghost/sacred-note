@@ -1,5 +1,6 @@
 package app.sacrednote
 
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -14,7 +15,13 @@ import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.darkColorScheme
@@ -23,8 +30,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -36,6 +50,7 @@ import app.sacrednote.data.NotesTransfer
 import app.sacrednote.ui.LockScreen
 import app.sacrednote.ui.NotesApp
 import app.sacrednote.ui.NotesViewModel
+import app.sacrednote.ui.PasswordPromptDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -50,6 +65,12 @@ class MainActivity : FragmentActivity() {
     private var locked by mutableStateOf(false)
     private var lockConfig by mutableStateOf(NotesViewModel.LockConfig(false, false))
     private var configLoaded by mutableStateOf(false)
+
+    /** Backup password captured by the export dialog; read by the launcher callback. */
+    private var exportPassword by mutableStateOf<String?>(null)
+
+    /** Backup password entered on the encrypted-import dialog. */
+    private var importPassword by mutableStateOf<String?>(null)
 
     /** Foreground arrived before the lock config finished loading. */
     private var pendingDecision by mutableStateOf(false)
@@ -94,26 +115,66 @@ class MainActivity : FragmentActivity() {
                 // — which would drop its ActivityResultRegistry entries and
                 // lose the picked URIs. Registered above the lock branch so
                 // the result always lands, even while the lock screen shows.
+
+                // Backup password state: export asks for it when the app lock
+                // has one set; import asks when a picked file is an encrypted
+                // envelope. The password is never stored — it IS the key.
+                var exportPwFile by remember { mutableStateOf<String?>(null) }
+                var exportPwError by remember { mutableStateOf<String?>(null) }
+                var exportPwInput by remember { mutableStateOf("") }
+                var importPwDialog by remember { mutableStateOf(false) }
+                var importPwError by remember { mutableStateOf<String?>(null) }
+                var pendingImportUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+
+                fun runImport(uris: List<Uri>, password: String?) {
+                    if (uris.isEmpty() || vm.busy.value) return
+                    vm.setBusy(true)
+                    lifecycleScope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            NotesTransfer.import(this@MainActivity, uris, password)
+                        }
+                        val wrongPw = result.errors.any { it.contains("Wrong password") }
+                        if (wrongPw && result.notes.isEmpty()) {
+                            // Nothing imported — let the user retry the password.
+                            vm.setBusy(false)
+                            importPwError = "Wrong password — try again"
+                            importPwDialog = true
+                            return@launch
+                        }
+                        val inserted = vm.importNotes(result.notes)
+                        vm.setBusy(false)
+                        pendingImportUris = emptyList()
+                        vm.postMessage(
+                            buildString {
+                                append("Imported $inserted note")
+                                if (inserted != 1) append("s")
+                                if (result.errors.isNotEmpty()) {
+                                    append(" · ${result.errors.size} skipped")
+                                }
+                            }
+                        )
+                    }
+                }
+
                 val importLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.OpenMultipleDocuments()
                 ) { uris ->
                     if (uris.isNotEmpty() && !vm.busy.value) {
-                        vm.setBusy(true)
-                        lifecycleScope.launch {
-                            val result = withContext(Dispatchers.IO) {
-                                NotesTransfer.import(this@MainActivity, uris)
-                            }
-                            val inserted = vm.importNotes(result.notes)
-                            vm.setBusy(false)
-                            vm.postMessage(
-                                buildString {
-                                    append("Imported $inserted note")
-                                    if (inserted != 1) append("s")
-                                    if (result.errors.isNotEmpty()) {
-                                        append(" · ${result.errors.size} skipped")
-                                    }
-                                }
-                            )
+                        // Any encrypted envelope? → ask for the backup password.
+                        val encrypted = uris.any { uri ->
+                            runCatching {
+                                val text = contentResolver.openInputStream(uri)?.use {
+                                    it.readBytes().toString(Charsets.UTF_8)
+                                } ?: ""
+                                NotesTransfer.isEncryptedExport(text)
+                            }.getOrDefault(false)
+                        }
+                        if (encrypted) {
+                            pendingImportUris = uris
+                            importPwError = null
+                            importPwDialog = true
+                        } else {
+                            runImport(uris, null)
                         }
                     }
                 }
@@ -121,10 +182,11 @@ class MainActivity : FragmentActivity() {
                     ActivityResultContracts.CreateDocument("application/json")
                 ) { uri ->
                     if (uri != null && !vm.busy.value) {
+                        val password = exportPassword
                         vm.setBusy(true)
                         lifecycleScope.launch {
                             val all = withContext(Dispatchers.IO) { vm.exportAll() }
-                            val json = NotesTransfer.exportJson(all)
+                            val json = NotesTransfer.exportJson(all, password)
                             val ok = withContext(Dispatchers.IO) {
                                 runCatching {
                                     contentResolver.openOutputStream(uri)?.use {
@@ -164,7 +226,89 @@ class MainActivity : FragmentActivity() {
                         onImport = { importLauncher.launch(arrayOf("*/*")) },
                         onExport = {
                             val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
-                            exportLauncher.launch("sacred-note-$stamp.json")
+                            val fileName = "sacred-note-$stamp.json"
+                            if (lockConfig.hasPassword && lockConfig.backupAskPassword) {
+                                // App lock has a password → encrypt the backup with it.
+                                exportPwError = null
+                                exportPwFile = fileName
+                            } else {
+                                exportPassword = null
+                                exportLauncher.launch(fileName)
+                            }
+                        },
+                    )
+                }
+
+                // Export backup password dialog (only when the app lock has one).
+                exportPwFile?.let { fileName ->
+                    AlertDialog(
+                        onDismissRequest = {
+                            exportPwFile = null; exportPassword = null; exportPwInput = ""
+                        },
+                        title = { Text("Encrypt backup?") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    "Your notes are locked with a password — use it to " +
+                                        "encrypt the backup file too. Leave it empty to " +
+                                        "export unencrypted.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                OutlinedTextField(
+                                    value = exportPwInput,
+                                    onValueChange = {
+                                        exportPwInput = it; exportPwError = null
+                                    },
+                                    label = { Text("Backup password") },
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Password,
+                                        imeAction = ImeAction.Go,
+                                    ),
+                                    singleLine = true,
+                                    isError = exportPwError != null,
+                                    supportingText = exportPwError?.let { err -> { Text(err) } },
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    exportPassword =
+                                        if (exportPwInput.isBlank()) null else exportPwInput
+                                    exportPwFile = null
+                                    exportPwInput = ""
+                                    exportLauncher.launch(fileName)
+                                },
+                            ) { Text("Export") }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                onClick = {
+                                    exportPwFile = null; exportPassword = null; exportPwInput = ""
+                                },
+                            ) { Text("Cancel") }
+                        },
+                    )
+                }
+
+                // Encrypted-import password dialog (retry-friendly: wrong
+                // password reopens it instead of dead-ending in an error).
+                if (importPwDialog) {
+                    PasswordPromptDialog(
+                        title = "Encrypted backup",
+                        message = "This backup is encrypted. Enter the password it was exported with.",
+                        confirmLabel = "Import",
+                        initialError = importPwError,
+                        onDismiss = {
+                            importPwDialog = false
+                            importPassword = null
+                        },
+                        onConfirm = { pw ->
+                            importPassword = pw
+                            importPwDialog = false
+                            runImport(pendingImportUris, pw)
+                            true // dialog closes; result message follows via snackbar
                         },
                     )
                 }

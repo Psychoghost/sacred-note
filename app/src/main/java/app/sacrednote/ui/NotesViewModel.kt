@@ -19,6 +19,8 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         val hasPassword: Boolean,
         val biometricEnabled: Boolean,
         val hasRecovery: Boolean = false,
+        /** Ask for a password on export to encrypt the backup file (default on). */
+        val backupAskPassword: Boolean = true,
     ) {
         val anyLock: Boolean get() = hasPassword || biometricEnabled
     }
@@ -109,6 +111,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                 hasPassword = repo.getSetting(SettingKeys.LOCK_PASSWORD) != null,
                 biometricEnabled = repo.getSetting(SettingKeys.BIOMETRIC_ENABLED) == "1",
                 hasRecovery = recoveryStored(),
+                backupAskPassword = repo.getSetting(SettingKeys.BACKUP_ASK_PASSWORD) != "0",
             )
             _lockConfigLoaded.value = true
         }
@@ -131,6 +134,12 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun setBiometricEnabled(enabled: Boolean) {
         repo.putSetting(SettingKeys.BIOMETRIC_ENABLED, if (enabled) "1" else "0")
+        refreshLockConfig()
+    }
+
+    /** Toggle the export-encryption prompt (Settings row). */
+    suspend fun setBackupAskPassword(enabled: Boolean) {
+        repo.putSetting(SettingKeys.BACKUP_ASK_PASSWORD, if (enabled) "1" else "0")
         refreshLockConfig()
     }
 
@@ -200,5 +209,6 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         const val RECOVERY_SALT = "recovery_salt"
         const val RECOVERY_CHECK = "recovery_check"
         const val RECOVERY_KEY = "recovery_key"
+        const val BACKUP_ASK_PASSWORD = "backup_ask_password"
     }
 }

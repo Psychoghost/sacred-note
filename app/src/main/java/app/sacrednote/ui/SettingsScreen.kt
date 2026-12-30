@@ -168,6 +168,37 @@ fun SettingsScreen(
                 leadingContent = { Icon(Icons.Filled.Share, null) },
                 modifier = Modifier.clickable(onClick = onExport),
             )
+            ListItem(
+                headlineContent = { Text("Encrypt backups") },
+                supportingContent = {
+                    Text(
+                        when {
+                            !config.hasPassword ->
+                                "Needs an app password — export stays unencrypted"
+                            config.backupAskPassword ->
+                                "Ask for the app password on export and encrypt the backup file"
+                            else -> "Off — backups export unencrypted"
+                        },
+                    )
+                },
+                leadingContent = { Icon(Icons.Filled.Lock, null) },
+                trailingContent = {
+                    Switch(
+                        enabled = config.hasPassword,
+                        checked = config.backupAskPassword,
+                        onCheckedChange = { checked ->
+                            scope.launch {
+                                viewModel.setBackupAskPassword(checked)
+                                snackbar.showSnackbar(
+                                    if (checked) "Backups will ask for a password"
+                                    else "Backups will export unencrypted",
+                                )
+                            }
+                        },
+                    )
+                },
+                modifier = Modifier.clickable { /* the switch is the control */ },
+            )
         }
     }
 

@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
+import app.sacrednote.security.BackupCrypto
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.zip.ZipInputStream
@@ -16,9 +17,11 @@ import java.util.zip.ZipInputStream
  *   - classic `notes.json` (array of note objects, or a whole Takeout `.zip`)
  *   - the newer per-note export: one `.json` per note (plus `.html` sidecars)
  * - Plain `.txt` / `.md` / `.html` files (filename becomes the title)
- * - A Sacred Note export JSON (round-trip backup)
+ * - A Sacred Note export JSON (round-trip backup) — plaintext or an
+ *   encrypted [BackupCrypto] envelope (password supplied by the caller)
  *
- * Export writes a Sacred Note JSON bundle.
+ * Export writes a Sacred Note JSON bundle, optionally wrapped in an
+ * encrypted envelope when a backup password is given.
  */
 object NotesTransfer {
 
@@ -34,21 +37,25 @@ object NotesTransfer {
 
     // ---------------------------------------------------------------- import
 
-    suspend fun import(context: Context, uris: List<Uri>): ImportResult {
+    suspend fun import(
+        context: Context,
+        uris: List<Uri>,
+        password: String? = null,
+    ): ImportResult {
         val notes = mutableListOf<Note>()
         val errors = mutableListOf<String>()
         for (uri in uris) {
             val name = displayName(context, uri).lowercase()
             try {
                 when {
-                    name.endsWith(".zip") -> importZip(context, uri, notes, errors)
-                    name.endsWith(".json") -> importJson(context.readText(uri), notes, errors)
+                    name.endsWith(".zip") -> importZip(context, uri, notes, errors, password)
+                    name.endsWith(".json") -> importJson(context.readText(uri), notes, errors, password = password)
                     else -> {
                         val text = context.readText(uri)
                         val trimmed = text.trimStart('\uFEFF')
                         when {
                             trimmed.startsWith("{") || trimmed.startsWith("[") ->
-                                importJson(text, notes, errors)
+                                importJson(text, notes, errors, password = password)
                             name.endsWith(".html") || name.endsWith(".htm") ->
                                 notes += Note(
                                     title = titleFromFileName(name),
@@ -75,6 +82,7 @@ object NotesTransfer {
         uri: Uri,
         notes: MutableList<Note>,
         errors: MutableList<String>,
+        password: String? = null,
     ) {
         val bytes = context.appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
             ?: run {
@@ -103,7 +111,7 @@ object NotesTransfer {
                 when {
                         // Classic Takeout: Takeout/Keep/notes.json (array of notes).
                         base == "notes.json" ->
-                            importJson(zip.readEntry(zip, entry.size)?.toString(Charsets.UTF_8) ?: "", notes, errors)
+                            importJson(zip.readEntry(zip, entry.size)?.toString(Charsets.UTF_8) ?: "", notes, errors, password = password)
                         // Newer Keep export: one .json per note (plus .html sidecars).
                         // Also tolerate a notes.json nested under any Keep folder.
                         leaf == "json" ->
@@ -112,6 +120,7 @@ object NotesTransfer {
                                 notes,
                                 errors,
                                 lenient = true,
+                                password = password,
                             )
                         leaf == "txt" || leaf == "md" -> {
                             val text = zip.readEntry(zip, entry.size)?.toString(Charsets.UTF_8) ?: ""
@@ -152,8 +161,20 @@ object NotesTransfer {
         notes: MutableList<Note>,
         errors: MutableList<String>,
         lenient: Boolean = false,
+        password: String? = null,
     ) {
         val trimmed = text.trimStart('\uFEFF').trim()
+
+        // Encrypted Sacred Note backup envelope.
+        if (BackupCrypto.isEnvelope(trimmed)) {
+            if (password == null) {
+                error("Encrypted backup — password required")
+            }
+            val inner = BackupCrypto.decrypt(trimmed, password)
+            importJson(inner, notes, errors, lenient = lenient)
+            return
+        }
+
         val parsed: Any = when {
             trimmed.startsWith('[') -> JSONArray(trimmed)
             trimmed.startsWith('{') -> JSONObject(trimmed)
@@ -286,7 +307,14 @@ object NotesTransfer {
 
     // ---------------------------------------------------------------- export
 
-    fun exportJson(notes: List<Note>): String {
+    /** True when [text] is an encrypted Sacred Note envelope. */
+    fun isEncryptedExport(text: String): Boolean = BackupCrypto.isEnvelope(text)
+
+    /**
+     * Plaintext Sacred Note JSON bundle; when [password] is non-null the
+     * bundle is wrapped in an encrypted [BackupCrypto] envelope.
+     */
+    fun exportJson(notes: List<Note>, password: String? = null): String {
         val arr = JSONArray()
         for (note in notes) {
             arr.put(
@@ -300,7 +328,7 @@ object NotesTransfer {
                 }
             )
         }
-        return JSONObject()
+        val bundle = JSONObject()
             .apply {
                 put("app", EXPORT_APP_ID)
                 put("version", EXPORT_VERSION)
@@ -308,6 +336,7 @@ object NotesTransfer {
                 put("notes", arr)
             }
             .toString(2)
+        return if (password != null) BackupCrypto.encrypt(bundle, password) else bundle
     }
 
     // ---------------------------------------------------------------- helpers

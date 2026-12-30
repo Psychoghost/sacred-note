@@ -11,6 +11,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -274,3 +275,70 @@ fun LockScreen(
 }
 
 private enum class LockMode { PASSWORD, RECOVERY_CODE, RECOVERY_NEW_PASSWORD }
+
+/**
+ * Shared single-password prompt dialog (export backup password, encrypted
+ * import password). Empty passwords are allowed — callers decide (e.g. an
+ * empty field on export means "export unencrypted").
+ */
+@Composable
+fun PasswordPromptDialog(
+    title: String,
+    message: String,
+    confirmLabel: String = "Continue",
+    initialError: String? = null,
+    onDismiss: () -> Unit,
+    onConfirm: suspend (String) -> Boolean,
+) {
+    val scope = rememberCoroutineScope()
+    var password by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf(initialError) }
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(message, style = MaterialTheme.typography.bodyMedium)
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it; error = null },
+                    label = { Text("Password") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Go,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onGo = {
+                            if (!busy) scope.launch {
+                                busy = true
+                                if (onConfirm(password)) password = "" else error = "Wrong password"
+                                busy = false
+                            }
+                        },
+                    ),
+                    singleLine = true,
+                    isError = error != null,
+                    supportingText = error?.let { { Text(it) } },
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !busy,
+                onClick = {
+                    scope.launch {
+                        busy = true
+                        if (onConfirm(password)) password = ""
+                        busy = false
+                    }
+                },
+            ) { Text(if (busy) "Working…" else confirmLabel) }
+        },
+        dismissButton = {
+            TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
