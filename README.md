@@ -88,6 +88,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 | **v0.1.0** | 🎂 First commit: offline, local-first encrypted notes |
 | **v0.2.0** | ⚙️ Unified Settings menu, Keep import, JSON export, app lock + biometrics |
 | **v0.3.0** | 🧯 Recovery code — forgot-password reset + keystore-loss insurance |
+| **v0.3.3** | 📥 Fixed Google Keep import — lost activity result + html sidecar double-count |
+| **v0.4.0** | 🔐 Encrypted backups — password-protected JSON export and import |
 
 ## 🗺️ Roadmap
 
