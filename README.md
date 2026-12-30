@@ -96,6 +96,10 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - [ ] Note pinning and favorites
 - [ ] Encrypted backup reminders
 
+## 📄 License
+
+GNU General Public License v3.0 — see [LICENSE](LICENSE).
+
 ---
 
 <div align="center">
