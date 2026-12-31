@@ -110,3 +110,4 @@ GNU General Public License v3.0 — see [LICENSE](LICENSE).
 *Built by Raphy & Rodney ⚡ on a Nothing Phone 3 and a lot of adb.*
 
 </div>
+Disclosure - This project was Ai assisted to speed up the work
