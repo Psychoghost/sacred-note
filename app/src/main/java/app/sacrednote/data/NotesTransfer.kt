@@ -190,6 +190,8 @@ object NotesTransfer {
                     title = o.optString("title"),
                     content = o.optString("content"),
                     isPinned = o.optBoolean("isPinned"),
+                    isFavorite = o.optBoolean("isFavorite"),
+                    tags = Note.stringToTags(o.optString("tags")),
                     color = o.optString("color"),
                     createdAt = o.optLong("createdAt", System.currentTimeMillis()),
                     updatedAt = o.optLong("updatedAt", System.currentTimeMillis()),
@@ -232,10 +234,30 @@ object NotesTransfer {
             title = o.optString("title").ifBlank { o.optString("titleText") }.trim(),
             content = keepContent(o),
             isPinned = o.optBoolean("isPinned"),
+            tags = keepTags(o),
             color = keepColor(o.optString("color")),
             createdAt = keepTimestampMs(o, "createdTimestampMs", "createdTimestampUsec"),
             updatedAt = keepTimestampMs(o, "userEditedTimestampUmt", "userEditedTimestampUsec"),
         )
+    }
+
+    /**
+     * Keep export labels -> Sacred Note tags. Older exports use a plain
+     * string array; newer ones use objects with a `name` field.
+     */
+    private fun keepTags(o: JSONObject): List<String> {
+        val arr = o.optJSONArray("labels") ?: return emptyList()
+        val tags = mutableListOf<String>()
+        for (i in 0 until arr.length()) {
+            when (val item = arr.opt(i)) {
+                is String -> if (item.isNotBlank()) tags += item.trim()
+                is JSONObject -> {
+                    val name = item.optString("name").trim()
+                    if (name.isNotEmpty()) tags += name
+                }
+            }
+        }
+        return tags.distinct()
     }
 
     /**
@@ -322,6 +344,8 @@ object NotesTransfer {
                     put("title", note.title)
                     put("content", note.content)
                     put("isPinned", note.isPinned)
+                    put("isFavorite", note.isFavorite)
+                    put("tags", note.tagsToString())
                     put("color", note.color)
                     put("createdAt", note.createdAt)
                     put("updatedAt", note.updatedAt)

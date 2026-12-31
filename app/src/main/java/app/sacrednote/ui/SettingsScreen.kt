@@ -219,11 +219,12 @@ fun SettingsScreen(
         PasswordDialog(
             hasPassword = config.hasPassword,
             onDismiss = { passwordDialog = false },
+            verify = { pw -> viewModel.verifyPassword(pw) },
             onSet = { pw ->
                 scope.launch {
                     viewModel.setPassword(pw)
                     passwordDialog = false
-                    snackbar.showSnackbar("Password set")
+                    snackbar.showSnackbar("Password changed")
                 }
             },
             onRemove = {
@@ -314,9 +315,12 @@ private fun SectionHeader(title: String) {
 private fun PasswordDialog(
     hasPassword: Boolean,
     onDismiss: () -> Unit,
+    verify: suspend (String) -> Boolean,
     onSet: (String) -> Unit,
     onRemove: () -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
+    var current by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
@@ -326,6 +330,15 @@ private fun PasswordDialog(
         title = { Text(if (hasPassword) "Change password" else "Set password") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (hasPassword) {
+                    OutlinedTextField(
+                        value = current,
+                        onValueChange = { current = it; error = null },
+                        label = { Text("Current password") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                    )
+                }
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it; error = null },
@@ -343,7 +356,16 @@ private fun PasswordDialog(
                     supportingText = error?.let { { Text(it) } },
                 )
                 if (hasPassword) {
-                    TextButton(onClick = onRemove) {
+                    TextButton(onClick = {
+                        // Removing also requires proving the current password.
+                        scope.launch {
+                            when {
+                                current.isBlank() -> error = "Enter the current password"
+                                !verify(current) -> error = "Wrong current password"
+                                else -> onRemove()
+                            }
+                        }
+                    }) {
                         Text("Remove password", color = MaterialTheme.colorScheme.error)
                     }
                 }
@@ -352,9 +374,16 @@ private fun PasswordDialog(
         confirmButton = {
             TextButton(onClick = {
                 when {
+                    hasPassword && current.isBlank() -> error = "Enter the current password"
                     password.length < 4 -> error = "At least 4 characters"
                     password != confirm -> error = "Passwords don't match"
-                    else -> onSet(password)
+                    else -> scope.launch {
+                        if (hasPassword && !verify(current)) {
+                            error = "Wrong current password"
+                        } else {
+                            onSet(password)
+                        }
+                    }
                 }
             }) { Text(if (hasPassword) "Change" else "Set") }
         },

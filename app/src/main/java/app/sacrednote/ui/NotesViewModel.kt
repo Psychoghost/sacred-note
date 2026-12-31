@@ -11,7 +11,17 @@ import app.sacrednote.security.RecoveryCode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+/** Which list filter is active (list header chips: All / Favorites / a tag). */
+sealed class NoteFilter {
+    data object All : NoteFilter()
+    data object Favorites : NoteFilter()
+    data class Tag(val name: String) : NoteFilter()
+}
 
 class NotesViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -31,6 +41,44 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _notes = MutableStateFlow<List<Note>>(emptyList())
     val notes: StateFlow<List<Note>> = _notes.asStateFlow()
+
+    /** Live search query (title/content/tags, case-insensitive). */
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    /** Active list filter chip. */
+    private val _filter = MutableStateFlow<NoteFilter>(NoteFilter.All)
+    val filter: StateFlow<NoteFilter> = _filter.asStateFlow()
+
+    fun setSearchQuery(query: String) { _searchQuery.value = query }
+    fun setFilter(filter: NoteFilter) { _filter.value = filter }
+
+    /** Notes after the search query + active filter. Keeps repo ordering
+     *  (pinned first); only narrows what's shown. */
+    val filteredNotes: StateFlow<List<Note>> =
+        combine(_notes, _searchQuery, _filter) { notes, query, filter ->
+            val q = query.trim().lowercase()
+            notes.filter { note ->
+                val matchesFilter = when (filter) {
+                    NoteFilter.All -> true
+                    NoteFilter.Favorites -> note.isFavorite
+                    is NoteFilter.Tag -> note.tags.any { it.equals(filter.name, ignoreCase = true) }
+                }
+                val matchesQuery = q.isEmpty() ||
+                    note.title.lowercase().contains(q) ||
+                    note.content.lowercase().contains(q) ||
+                    note.tags.any { it.lowercase().contains(q) }
+                matchesFilter && matchesQuery
+            }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Distinct tags across all notes, sorted — for the filter chips. */
+    val allTags: StateFlow<List<String>> =
+        _notes
+            .combine(_searchQuery) { notes, _ ->
+                notes.flatMap { it.tags }.map { it.trim() }.filter { it.isNotEmpty() }
+                    .distinct().sortedBy { it.lowercase() }
+            }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _loading = MutableStateFlow(true)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
@@ -89,6 +137,13 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     fun togglePin(note: Note) {
         viewModelScope.launch {
             repo.setPinned(note, !note.isPinned)
+            refresh()
+        }
+    }
+
+    fun toggleFavorite(note: Note) {
+        viewModelScope.launch {
+            repo.setFavorite(note, !note.isFavorite)
             refresh()
         }
     }

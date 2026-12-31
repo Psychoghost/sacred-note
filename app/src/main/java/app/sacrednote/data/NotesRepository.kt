@@ -47,6 +47,8 @@ class NotesRepository(
             put("title", note.title)
             put("content", note.content)
             put("is_pinned", if (note.isPinned) 1 else 0)
+            put("is_favorite", if (note.isFavorite) 1 else 0)
+            put("tags", Note.tagsToString(note.tags))
             put("color", note.color)
             put("created_at", note.createdAt)
             put("updated_at", now)
@@ -75,6 +77,8 @@ class NotesRepository(
                     put("title", note.title)
                     put("content", note.content)
                     put("is_pinned", if (note.isPinned) 1 else 0)
+                    put("is_favorite", if (note.isFavorite) 1 else 0)
+                    put("tags", Note.tagsToString(note.tags))
                     put("color", note.color)
                     put("created_at", note.createdAt)
                     put("updated_at", if (note.updatedAt > 0) note.updatedAt else System.currentTimeMillis())
@@ -124,11 +128,23 @@ class NotesRepository(
         )
     }
 
+    suspend fun setFavorite(note: Note, favorite: Boolean) = withContext(io) {
+        val values = ContentValues().apply {
+            put("is_favorite", if (favorite) 1 else 0)
+            put("updated_at", System.currentTimeMillis())
+        }
+        database.writableDatabase.update(
+            "notes", CONFLICT_NONE, values, "id = ?", arrayOf(note.id)
+        )
+    }
+
     private fun android.database.Cursor.toNote() = Note(
         id = getLong(getColumnIndexOrThrow("id")),
         title = getString(getColumnIndexOrThrow("title")) ?: "",
         content = getString(getColumnIndexOrThrow("content")) ?: "",
         isPinned = getInt(getColumnIndexOrThrow("is_pinned")) == 1,
+        isFavorite = getInt(getColumnIndexOrThrow("is_favorite")) == 1,
+        tags = Note.stringToTags(getString(getColumnIndexOrThrow("tags"))),
         color = getString(getColumnIndexOrThrow("color")) ?: "",
         createdAt = getLong(getColumnIndexOrThrow("created_at")),
         updatedAt = getLong(getColumnIndexOrThrow("updated_at")),

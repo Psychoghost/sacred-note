@@ -38,13 +38,15 @@ class NotesDatabase(context: Context) {
                             db.execSQL(
                                 """
                                 CREATE TABLE notes (
-                                    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-                                    title      TEXT    NOT NULL DEFAULT '',
-                                    content    TEXT    NOT NULL DEFAULT '',
-                                    is_pinned  INTEGER NOT NULL DEFAULT 0,
-                                    color      TEXT    NOT NULL DEFAULT '',
-                                    created_at INTEGER NOT NULL,
-                                    updated_at INTEGER NOT NULL
+                                    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                                    title       TEXT    NOT NULL DEFAULT '',
+                                    content     TEXT    NOT NULL DEFAULT '',
+                                    is_pinned   INTEGER NOT NULL DEFAULT 0,
+                                    is_favorite INTEGER NOT NULL DEFAULT 0,
+                                    tags        TEXT    NOT NULL DEFAULT '',
+                                    color       TEXT    NOT NULL DEFAULT '',
+                                    created_at  INTEGER NOT NULL,
+                                    updated_at  INTEGER NOT NULL
                                 )
                                 """.trimIndent()
                             )
@@ -75,6 +77,15 @@ class NotesDatabase(context: Context) {
                                     """.trimIndent()
                                 )
                             }
+                            // v3: favorites + tags (v0.5.0 batch).
+                            if (oldVersion < 3) {
+                                db.execSQL(
+                                    "ALTER TABLE notes ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0"
+                                )
+                                db.execSQL(
+                                    "ALTER TABLE notes ADD COLUMN tags TEXT NOT NULL DEFAULT ''"
+                                )
+                            }
                         }
                     },
                     false, // useNoBackupDirectory
@@ -94,6 +105,6 @@ class NotesDatabase(context: Context) {
 
     companion object {
         private const val DB_NAME = "notes.db"
-        private const val SCHEMA_VERSION = 2
+        private const val SCHEMA_VERSION = 3
     }
 }
