@@ -1,0 +1,13 @@
+Sacred Note is a fully offline, encrypted notes app for Android. No account, no cloud, no telemetry. Just your notes, and a candle.
+
+Every note lives in a SQLCipher database (AES 256). The database key is sealed by a hardware backed AndroidKeyStore master key that can never be exported. Lock the app with fingerprint, password, or both.
+
+Features:
+- Encrypted at rest: SQLCipher database, key wrapped by a non exportable hardware backed master key
+- App lock: fingerprint, password, or both, with biometric auto prompt on launch
+- Google Keep import: notes.json, a full Takeout zip, or plain txt and md files
+- Portable export: one JSON bundle with everything, ready to carry to a new phone, optionally encrypted with a password
+- Recovery code: 32 characters of local entropy; forgot your password or lost the keystore, recover without losing a note
+- 100% offline: zero network permissions. The only door out of your phone is a file you choose, in a picker you open yourself
+
+Honest threat model: strong protection against a stolen phone, a cloned database file, and casual snooping. A rooted device with the fingerprint still enrolled is out of scope, as it is for every Android keystore app.

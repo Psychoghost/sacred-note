@@ -90,6 +90,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 | **v0.3.0** | 🧯 Recovery code — forgot-password reset + keystore-loss insurance |
 | **v0.3.3** | 📥 Fixed Google Keep import — lost activity result + html sidecar double-count |
 | **v0.4.0** | 🔐 Encrypted backups — password-protected JSON export and import |
+| **v0.4.1** | 🔏 Release build signed with a dedicated keystore — F-Droid submission prep (metadata + screenshots) |
 
 ## 🗺️ Roadmap
 

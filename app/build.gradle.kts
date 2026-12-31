@@ -12,8 +12,17 @@ android {
         applicationId = "app.sacrednote"
         minSdk = 31
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.4.0"
+        versionCode = 10
+        versionName = "0.4.1"
+    }
+
+    signingConfigs {
+        create("release") {
+            storeFile = rootProject.file("signing/sacred-note-key.jks")
+            storePassword = System.getenv("STORE_PASSWORD")
+            keyAlias = "upload"
+            keyPassword = System.getenv("KEY_PASSWORD")
+        }
     }
 
     buildTypes {
@@ -24,7 +33,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // TODO M3: real release signing config (keystore Raphy controls)
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 

@@ -1,0 +1,1 @@
+Fully offline encrypted notes app. No account, no cloud, no telemetry.
