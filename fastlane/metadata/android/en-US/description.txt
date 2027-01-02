@@ -5,6 +5,8 @@ Every note lives in a SQLCipher database (AES 256). The database key is sealed b
 Features:
 - Encrypted at rest: SQLCipher database, key wrapped by a non exportable hardware backed master key
 - App lock: fingerprint, password, or both, with biometric auto prompt on launch
+- Read only first: open a note to browse it, tap the pencil when you want to edit
+- Favorites, tags and search: star what matters, organize with tags, find anything instantly
 - Google Keep import: notes.json, a full Takeout zip, or plain txt and md files
 - Portable export: one JSON bundle with everything, ready to carry to a new phone, optionally encrypted with a password
 - Recovery code: 32 characters of local entropy; forgot your password or lost the keystore, recover without losing a note
